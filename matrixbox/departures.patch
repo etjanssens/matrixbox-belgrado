@@ -7,7 +7,7 @@
 +# Landen/vervoerders die niet via data.t-skylt.se gaan maar via een eigen server: "land" of "land/vervoerder" -> (host, poort)
 +_own = ("matrixbox-belgrado.emieljanssens.workers.dev", 80)
 +custom_apis = {"rs": _own, "es/renfe": _own, "it/treni": _own, "at/oebb": _own, "at/atrail": _own, "cr/hzpp": _own, "si": _own,
-+               "pt/cp": _own, "es/euskotren": _own, "cz/cz": _own, "ee": _own, "lv": _own, "gr": _own, "ge": _own, "uz": _own, "th": _own}
++               "pt/cp": _own, "es/euskotren": _own, "cz/cz": _own, "ee": _own, "lv": _own, "gr": _own, "ge": _own, "uz": _own, "th": _own, "fr/sncf": _own}
 +def api_host(country, operator=""):
 +    return custom_apis.get(country + "/" + operator) or custom_apis.get(country) or ("data.t-skylt.se", 90)
  
@@ -107,7 +107,7 @@
      return kept
 +
 +# Breedste lijnnamen per eigen vervoerder (voor de vaste lijnkolom); deze vervoerders krijgen ook lijnkleuren
-+_WIDE_IDS = {"renfe": ("EMD", "REX", "PRX", "AVE", "RT2"), "treni": ("ICN", "EXP", "MET", "SFM", "ITA", "BUS", "REG", "EAV", "ARS"),
++_WIDE_IDS = {"renfe": ("EMD", "REX", "PRX", "AVE", "RT2"), "sncf": ("TGV", "OUI", "ICN", "LYR", "TRN", "K61", "BUS"), "treni": ("ICN", "EXP", "MET", "SFM", "ITA", "BUS", "REG", "EAV", "ARS"),
 +             "oebb": ("RJX", "CJX", "REX", "ICE", "S80", "BUS", "NJ"), "hzpp": ("BUS", "HŽ"), "sz": ("SŽ", "NOM", "ARR", "APM", "LPP", "BUS"),
 +             "lpp": ("N3B", "19I", "18L", "11B", "20Z", "SŽ"),
 +             "cp": ("AP", "IC", "IR", "U"), "euskotren": ("E3a", "TG1", "FCC", "L3"), "cz": ("NAD", "R17", "S49", "rj", "LE", "Os"),
