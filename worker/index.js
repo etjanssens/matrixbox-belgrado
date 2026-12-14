@@ -38,6 +38,12 @@ const FEEDS = {
     prefix: "renfe/", tz: "Europe/Madrid", kind: "dated",
     realtime: ["https://gtfsrt.renfe.com/trip_updates.json", "https://gtfsrt.renfe.com/trip_updates_LD.json"],
   },
+  // SNCF (TGV, OUIGO, Intercités, TER): per datum uitgerekende ritten + live vertraging per station en uitval.
+  // De live feed is binaire GTFS-RT (protobuf), zie sncfRealtime.
+  sncf: {
+    prefix: "sncf/", tz: "Europe/Paris", kind: "dated",
+    gtfsrt: "https://proxy.transport.data.gouv.fr/resource/sncf-gtfs-rt-trip-updates",
+  },
 };
 const MAX_DEPARTURES = 15; // de MatrixBox ontvangt in kleine stukjes; houd het antwoord compact
 const MAX_SEARCH_RESULTS = 30;
@@ -112,6 +118,7 @@ async function getPrivateJson(env, feed, path) {
 
 // trip_id -> {delay (seconden), canceled}. Een kapotte live feed mag de dienstregeling niet blokkeren.
 async function realtime(feed) {
+  if (feed.gtfsrt) return sncfRealtime(feed.gtfsrt);
   const trips = new Map();
   await Promise.all((feed.realtime || []).map(async (url) => {
     try {
@@ -129,6 +136,98 @@ async function realtime(feed) {
     }
   }));
   return trips;
+}
+
+// ---------------------------------------------------------------- SNCF live (GTFS-RT, protobuf)
+
+// Minimale protobuf-lezer: roept fn(veld, wiretype, varint, begin, eind) aan voor elk veld tussen start en end.
+// Varints geven we als int32 terug (lage 32 bits): genoeg voor lengtes, enums en vertragingen (int32).
+function pbScan(b, start, end, fn) {
+  let i = start;
+  const varint = () => {
+    let lo = 0, shift = 0, x;
+    do {
+      x = b[i++];
+      if (shift < 32) lo |= (x & 0x7f) << shift;
+      shift += 7;
+    } while (x & 0x80);
+    return lo;
+  };
+  while (i < end) {
+    const key = varint();
+    const field = key >>> 3, wire = key & 7;
+    if (wire === 0) fn(field, 0, varint(), 0, 0);
+    else if (wire === 2) {
+      const n = varint();
+      const s = i;
+      i += n;
+      fn(field, 2, 0, s, i);
+    } else if (wire === 1) i += 8;
+    else if (wire === 5) i += 4;
+    else throw new Error("protobuf wiretype " + wire);
+  }
+}
+
+const utf8 = new TextDecoder();
+let sncfCache = { at: 0, trips: null }; // per Worker-instantie: niet bij elk verzoek opnieuw ontleden
+
+// Sleutel "OCESN<treinnummer>F|YYYYMMDD" -> {at(uic)}: de live feed heeft kortere trip_id's dan de dienstregeling,
+// build_sncf.py bewaart per rit dezelfde sleutel. De haltes ontleden we pas als de rit gevraagd wordt.
+async function sncfRealtime(url) {
+  if (sncfCache.trips && Date.now() - sncfCache.at < REALTIME_CACHE_SECONDS * 1000) return sncfCache.trips;
+  const trips = new Map();
+  try {
+    const res = await fetch(url, { cf: { cacheTtl: REALTIME_CACHE_SECONDS, cacheEverything: true } });
+    if (!res.ok) throw new Error("status " + res.status);
+    const b = new Uint8Array(await res.arrayBuffer());
+    pbScan(b, 0, b.length, (f, w, _, s, e) => {
+      if (f !== 2 || w !== 2) return; // FeedMessage.entity
+      pbScan(b, s, e, (f2, w2, _2, s2, e2) => {
+        if (f2 !== 3 || w2 !== 2) return; // FeedEntity.trip_update
+        let id = "", date = "", canceled = false;
+        const stus = [];
+        pbScan(b, s2, e2, (f3, w3, _3, s3, e3) => {
+          if (f3 === 1 && w3 === 2) {
+            pbScan(b, s3, e3, (f4, w4, v4, s4, e4) => { // TripDescriptor
+              if (f4 === 1 && w4 === 2) id = utf8.decode(b.subarray(s4, e4));
+              else if (f4 === 3 && w4 === 2) date = utf8.decode(b.subarray(s4, e4));
+              else if (f4 === 4 && w4 === 0) canceled = v4 === 3; // CANCELED
+            });
+          } else if (f3 === 2 && w3 === 2) stus.push(s3, e3); // StopTimeUpdate, later ontleden
+        });
+        const key = /^OCESN\d+F/.exec(id);
+        if (key) trips.set(key[0] + "|" + date, { at: (uic) => sncfAtStop(b, stus, uic, canceled) });
+      });
+    });
+  } catch (e) {
+    console.log("sncf realtime", e.message);
+    return sncfCache.trips || trips;
+  }
+  sncfCache = { at: Date.now(), trips };
+  return trips;
+}
+
+// Vertraging op dit station (StopArea:OCE<uic>); staat het station er niet in, dan die van de eerste halte.
+// Een overgeslagen halte (SKIPPED) telt als uitval op dit station.
+function sncfAtStop(b, stus, uic, canceled) {
+  const want = "StopArea:OCE" + uic;
+  let first = null;
+  for (let k = 0; k < stus.length; k += 2) {
+    let stop = "", dep = null, arr = null, skipped = false;
+    pbScan(b, stus[k], stus[k + 1], (f, w, v, s, e) => {
+      if (f === 4 && w === 2) stop = utf8.decode(b.subarray(s, e));
+      else if (f === 5 && w === 0) skipped = v === 1;
+      else if ((f === 2 || f === 3) && w === 2) {
+        let delay = null;
+        pbScan(b, s, e, (g, w2, v2) => { if (g === 1 && w2 === 0) delay = v2; }); // StopTimeEvent.delay
+        if (f === 3) dep = delay; else arr = delay;
+      }
+    });
+    const delay = dep ?? arr ?? 0;
+    if (stop === want) return { delay, canceled: canceled || skipped };
+    if (!first) first = { delay, canceled };
+  }
+  return first || { delay: 0, canceled };
 }
 
 // ---------------------------------------------------------------- lokale tijd
@@ -177,10 +276,10 @@ function* scheduled(feed, calendar, stops, local) {
   for (const delta of [-1, 0, 1]) {
     const d = day(local, delta);
     const shift = delta * 1440;
-    for (const stop of stops) {
+    for (const [si, stop] of stops.entries()) {
       if (!stop) continue;
       if (feed.kind === "dated") {
-        for (const [min, li, trip] of stop.d[d.key] || []) yield { t: min + shift, info: stop.l[li], trip };
+        for (const [min, li, trip] of stop.d[d.key] || []) yield { t: min + shift, info: stop.l[li], trip, date: d.key, si };
       } else {
         for (const service of servicesOn(calendar, d)) {
           for (const [min, li] of stop[service] || []) yield { t: min + shift, info: stop.l[li] };
@@ -208,7 +307,8 @@ async function departures(env, feed, ids, now) {
   const seen = new Set(); // sommige bronnen bevatten dezelfde rit dubbel
   for (const dep of scheduled(feed, calendar, stops, local)) {
     if (dep.t < local.minutes - LOOKBACK_MINUTES || dep.t > local.minutes + 1440) continue;
-    const rt = dep.trip && live.get(dep.trip);
+    let rt = dep.trip && (live.get(dep.trip) || live.get(dep.trip + "|" + dep.date));
+    if (rt && rt.at) rt = rt.at(ids[dep.si]); // SNCF: vertraging op dit station
     const sec = dep.t * 60 + (rt && !rt.canceled ? rt.delay : 0);
     // Uitgevallen treinen blijven zichtbaar tot hun geplande vertrektijd
     if (sec < nowSec) continue;

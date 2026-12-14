@@ -35,6 +35,7 @@ De MatrixBox zet zijn klok gelijk met de `Date`-header, maar Cloudflare maakt da
 |---|---|---|
 | Belgrado (GSP) | [data.gov.rs](https://data.gov.rs/sr/datasets/gradski-javni-prevoz-u-beogradu-gtfs/) | nee |
 | Renfe (Cercanías + AVE/LD) | [data.renfe.com](https://data.renfe.com) (CC BY 4.0), GTFS-RT van gtfsrt.renfe.com | ja (vertraging, uitval) |
+| SNCF (TGV INOUI, OUIGO, Intercités, TER, ICE, Lyria) | [Réseau SNCF TGV, Intercités et TER](https://transport.data.gouv.fr/datasets/reseau-sncf-tgv-intercites-et-ter) (ODbL, © SNCF; de afgeleide data op Pages valt ook onder ODbL), GTFS-RT van proxy.transport.data.gouv.fr; station-ID = UIC-code, alle producten per station samen (`scripts/build_sncf.py`) | ja (vertraging per station, uitval) |
 | Trenitalia, Italo | [trenitalia-gtfs](https://github.com/deryclem/trenitalia-gtfs), [italo-gtfs](https://github.com/deryclem/italo-gtfs) (CC BY 4.0, © Clément Desouche; officiële NeTEx van het Italiaanse NAP) | nee |
 | Trenord | [dati.lombardia.it](https://www.dati.lombardia.it) | nee |
 | EAV (Circumvesuviana e.a.) | [eavsrl.it/open-data](https://www.eavsrl.it/open-data/) | nee |

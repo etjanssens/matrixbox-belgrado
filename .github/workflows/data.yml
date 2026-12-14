@@ -39,6 +39,8 @@ jobs:
       - continue-on-error: true
         run: python3 scripts/build_renfe.py public/renfe
       - continue-on-error: true
+        run: python3 scripts/build_sncf.py public/sncf
+      - continue-on-error: true
         run: python3 scripts/build_italia.py public/italia
       - continue-on-error: true
         run: python3 scripts/build_dated.py oebb public/oebb
